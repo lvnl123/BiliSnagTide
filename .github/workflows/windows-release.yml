@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: windows-release-v4.6.2
+  group: windows-release-v4.7.0
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
           Copy-Item $src "out/portable-package/BiliSnagTide.exe"
           Set-Content "out/portable-package/portable.flag" -Value "portable data mode" -NoNewline -Encoding ascii
           New-Item -ItemType Directory -Force -Path "out/assets" | Out-Null
-          $archive = "out/assets/BiliSnagTide-v4.6.2-Windows-x64-Portable.zip"
+          $archive = "out/assets/BiliSnagTide-v4.7.0-Windows-x64-Portable.zip"
           Compress-Archive -Path "out/portable-package/*" -DestinationPath $archive -CompressionLevel Optimal
           if (!(Test-Path $archive)) { throw "Portable ZIP missing" }
           Expand-Archive -Path $archive -DestinationPath "out/portable-check"
@@ -89,7 +89,7 @@ jobs:
         run: |
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "packaging\BiliSnagTide.iss"
           if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
-          $installer = "out/installer/BiliSnagTide-v4.6.2-Windows-x64-Setup.exe"
+          $installer = "out/installer/BiliSnagTide-v4.7.0-Windows-x64-Setup.exe"
           if (!(Test-Path $installer)) { throw "Installer EXE missing" }
           Copy-Item $installer "out/assets/"
 
@@ -97,8 +97,8 @@ jobs:
         shell: pwsh
         run: |
           $items = @(
-            "out/assets/BiliSnagTide-v4.6.2-Windows-x64-Portable.zip",
-            "out/assets/BiliSnagTide-v4.6.2-Windows-x64-Setup.exe"
+            "out/assets/BiliSnagTide-v4.7.0-Windows-x64-Portable.zip",
+            "out/assets/BiliSnagTide-v4.7.0-Windows-x64-Setup.exe"
           )
           foreach ($f in $items) {
             if (!(Test-Path $f)) { throw "Missing asset: $f" }
@@ -110,8 +110,8 @@ jobs:
         shell: pwsh
         run: |
           $files = @(
-            "out/assets/BiliSnagTide-v4.6.2-Windows-x64-Portable.zip",
-            "out/assets/BiliSnagTide-v4.6.2-Windows-x64-Setup.exe"
+            "out/assets/BiliSnagTide-v4.7.0-Windows-x64-Portable.zip",
+            "out/assets/BiliSnagTide-v4.7.0-Windows-x64-Setup.exe"
           )
           $lines = foreach ($file in $files) {
             $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -126,16 +126,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v4.6.2"
+          $tag = "v4.7.0"
           $assets = @(
-            "out/assets/BiliSnagTide-v4.6.2-Windows-x64-Portable.zip",
-            "out/assets/BiliSnagTide-v4.6.2-Windows-x64-Setup.exe",
+            "out/assets/BiliSnagTide-v4.7.0-Windows-x64-Portable.zip",
+            "out/assets/BiliSnagTide-v4.7.0-Windows-x64-Setup.exe",
             "out/assets/SHA256SUMS.txt"
           )
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $assets --clobber --repo $env:GITHUB_REPOSITORY
           } else {
-            gh release create $tag $assets --title "BiliSnagTide v4.6.2" --notes-file "packaging/RELEASE_NOTES.md" --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY --latest
+            gh release create $tag $assets --title "BiliSnagTide v4.7.0" --notes-file "packaging/RELEASE_NOTES.md" --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY --latest
           }
           if ($LASTEXITCODE -ne 0) { throw "Release publish failed" }

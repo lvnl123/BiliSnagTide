@@ -24,6 +24,7 @@ public partial class MainWindow
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var profile = await _api.GetLoggedInAccountAsync(limit.Token);
+            MarkAccountChecked();
             if (profile == null)
             {
                 _api.ClearAuthenticatedCookies();
@@ -43,7 +44,7 @@ public partial class MainWindow
             AppLog.Write("恢复登录后暂时无法验证账号（保留加密会话）", new Exception(ex.GetType().Name));
             RefreshAccountUi("网络异常，登录待验证；可稍后重新扫码或检查网络");
         }
-        finally { _accountValidationInProgress = false; }
+        finally { _accountValidationInProgress = false; AccountValidateButton.IsEnabled = _api.HasAuthenticatedSession; AccountSwitchButton.IsEnabled = true; AccountLogoutButton.IsEnabled = _api.HasAuthenticatedSession || System.IO.File.Exists(System.IO.Path.Combine(Storage.DataDir, "account-session.dpapi")); }
     }
 
     private void RefreshAccountUi(string status)
@@ -71,7 +72,9 @@ public partial class MainWindow
             SettingsAvatarBorder.Visibility = Visibility.Collapsed;
         }
         SettingsAccountStatus.Text = status;
-        AccountLogoutButton.IsEnabled = _api.HasAuthenticatedSession;
+        AccountLogoutButton.IsEnabled = !_accountValidationInProgress && (_api.HasAuthenticatedSession || System.IO.File.Exists(System.IO.Path.Combine(Storage.DataDir, "account-session.dpapi")));
+        AccountValidateButton.IsEnabled = _api.HasAuthenticatedSession && !_accountValidationInProgress;
+        AccountSwitchButton.IsEnabled = !_accountValidationInProgress;
         AccountSwitchButton.Content = _api.HasAuthenticatedSession ? "更换登录账号" : "扫码登录";
     }
 
@@ -90,7 +93,8 @@ public partial class MainWindow
 
     private void AccountLogout_Click(object sender, RoutedEventArgs e)
     {
-        if (!_api.HasAuthenticatedSession) return;
+        if (_accountDialogOpen || _accountValidationInProgress) { SetStatus("账号操作正在进行，请稍后再退出。"); return; }
+        if (!_api.HasAuthenticatedSession && !System.IO.File.Exists(System.IO.Path.Combine(Storage.DataDir, "account-session.dpapi"))) return;
         var answer = System.Windows.MessageBox.Show(this,
             "确定退出本软件的 B 站账号吗？\n这将删除本机加密登录会话，不影响浏览器中的登录状态。",
             "退出登录", MessageBoxButton.YesNo, MessageBoxImage.Question);
@@ -102,6 +106,7 @@ public partial class MainWindow
         _api.ClearAuthenticatedCookies();
         bool cleared = AccountSessionStore.Delete();
         _loggedInAccount = null;
+        SettingsAccountChecked.Text = "最近验证：尚未验证";
         RefreshAccountUi(cleared ? "已退出登录，本机加密会话已清除" :
             "已退出当前会话，但会话文件删除失败；请检查 Data 目录权限");
         SetStatus(cleared ? "已退出本软件 B站账号。浏览器状态未更改。" :
@@ -118,9 +123,12 @@ public partial class MainWindow
             SetStatus("扫码登录未成功，未取得有效会话。");
             return;
         }
+        bool savedToDisk = false;
+        _loggedInAccount = null;
         try
         {
             AccountSessionStore.Save(snapshot);
+            savedToDisk = true;
         }
         catch (Exception ex)
         {
@@ -133,6 +141,7 @@ public partial class MainWindow
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var profile = await _api.GetLoggedInAccountAsync(limit.Token);
+            MarkAccountChecked();
             if (profile == null)
             {
                 _api.ClearAuthenticatedCookies();
@@ -142,7 +151,7 @@ public partial class MainWindow
                 return;
             }
             _loggedInAccount = profile;
-            RefreshAccountUi("登录成功 · 已使用 Windows 当前用户加密保存会话");
+            RefreshAccountUi(savedToDisk ? "登录成功 · 已使用 Windows 当前用户加密保存会话" : "登录有效，但本地加密保存失败；重启可能需扫码");
         }
         catch (Exception ex)
         {

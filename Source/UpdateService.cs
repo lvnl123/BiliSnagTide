@@ -19,8 +19,8 @@ namespace BiliLiveManager;
 /// </summary>
 public static class UpdateService
 {
-    public const string CurrentVersionText = "4.6.2";
-    public static readonly Version CurrentVersion = new(4, 6, 2);
+    public const string CurrentVersionText = "4.7.0";
+    public static readonly Version CurrentVersion = new(4, 7, 0);
     public const string OfficialReleasesUrl = "https://github.com/lvnl123/BiliSnagTide/releases";
     private const string ApiUrl = "https://api.github.com/repos/lvnl123/BiliSnagTide/releases/latest";
     private static readonly HttpClient Client = CreateClient();
@@ -268,7 +268,7 @@ public static class UpdateService
             string nextExe = Path.Combine(targetDir, "BiliSnagTide.exe");
             if (!File.Exists(nextExe))
                 throw new InvalidDataException("ZIP 中缺少主程序 EXE。");
-// v4.6.2 portable EXE is compiled with PORTABLE_BUILD; no flag required.
+// v4.7.0 portable EXE is compiled with PORTABLE_BUILD; no flag required.
 // Previous portable ZIPs with portable.flag remain supported by Storage.
 
             // Favorites, history, theme and proxy settings all live in settings.json.

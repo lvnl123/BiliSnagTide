@@ -18,6 +18,9 @@ public sealed class StreamEntry
     public DateTimeOffset? ExpiresAt { get; set; }
     public string ExpiresLabel => ExpiresAt is not { } expiry ? "未知" : expiry <= DateTimeOffset.Now ? "可能过期" : expiry.ToLocalTime().ToString("HH:mm:ss");
     public string TestStatus { get; set; } = "未测试";
+    public string PreferredLabel { get; set; } = "";
+    public string HealthLabel { get; set; } = "—";
+    public string LastProbeLabel { get; set; } = "—";
     public string VideoSize { get; set; } = "未检测";
     public string VideoBitrate { get; set; } = "未知";
     public int? HttpStatus { get; set; }
@@ -46,6 +49,8 @@ public sealed class RoomInfo
 }
 public sealed class Favorite
 {
+    public string GroupName { get; set; } = "";
+    [JsonIgnore] public string GroupLabel => string.IsNullOrEmpty(GroupName) ? "未分组" : GroupName;
     public string RoomId { get; set; } = "";
     public string Name { get; set; } = "";
     public string Title { get; set; } = "";
@@ -68,6 +73,8 @@ public sealed class HistoryEntry
 }
 public sealed class SettingsModel
 {
+    public Dictionary<string, string> PreferredCdns { get; set; } = new(StringComparer.Ordinal);
+    public List<string> FavoriteGroups { get; set; } = new();
     public int Quality { get; set; } = 10000;
     public string Format { get; set; } = "all";
     public string Codec { get; set; } = "all";

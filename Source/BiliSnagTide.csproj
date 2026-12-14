@@ -10,9 +10,9 @@
     <RootNamespace>BiliLiveManager</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>App.ico</ApplicationIcon>
-    <Version>4.6.2</Version>
-    <AssemblyVersion>4.6.2.0</AssemblyVersion>
-    <FileVersion>4.6.2.0</FileVersion>
+    <Version>4.7.0</Version>
+    <AssemblyVersion>4.7.0.0</AssemblyVersion>
+    <FileVersion>4.7.0.0</FileVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(PortableBuild)' == 'true'">
     <DefineConstants>$(DefineConstants);PORTABLE_BUILD</DefineConstants>

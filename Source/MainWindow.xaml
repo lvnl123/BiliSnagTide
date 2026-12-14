@@ -135,7 +135,7 @@
                 </StackPanel>
                 <StackPanel x:Name="SidebarFooter" DockPanel.Dock="Bottom" Margin="20,14,16,17">
                   <Border Height="1" Background="{DynamicResource NavBorder}" Margin="0,0,0,14"/>
-                  <TextBlock Text="BILISNAGTIDE  /  v4.6.2" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource NavText}"/>
+                  <TextBlock Text="BILISNAGTIDE  /  v4.7.0" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource NavText}"/>
                   <TextBlock Text="Windows · .NET 8" FontSize="12" Foreground="{DynamicResource NavMuted}" Margin="0,5,0,0"/>
                 </StackPanel>
                 <TabPanel IsItemsHost="True" Margin="0,0,0,0" KeyboardNavigation.TabIndex="1"/>
@@ -216,6 +216,9 @@
                     <ComboBoxItem Content="全部编码" Tag="all" IsSelected="True"/><ComboBoxItem Content="H.264" Tag="avc"/><ComboBoxItem Content="H.265" Tag="hevc"/>
                   </ComboBox>
                   <Button Content="清除筛选 · 全部线路" Click="FiltersReset_Click" Margin="12,3,0,3" ToolTip="显示所有已解析的候选线路"/>
+                  <Button Content="检测并推荐" Click="DetectRecommend_Click" Margin="6,3,0,3" ToolTip="限量检测同画质、格式和编码的候选"/>
+                  <Button Content="设为首选 CDN" Click="PreferLine_Click" Margin="6,3,0,3"/>
+                  <Button Content="取消首选" Click="ClearPreferredLine_Click" Margin="6,3,0,3"/>
                 </WrapPanel>
               </Border>
               <Grid Grid.Row="2" ClipToBounds="True">
@@ -225,6 +228,11 @@
                     <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="流格式" Binding="{Binding FormatLabel}" Width="95"/>
                     <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="编码" Binding="{Binding CodecLabel}" Width="104"/>
                     <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="CDN 线路" Binding="{Binding Host}" Width="*" MinWidth="160"/>
+                    <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="首选" Binding="{Binding PreferredLabel}" Width="72"/>
+                    <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="延迟" Binding="{Binding LatencyLabel}" Width="82"/>
+                    <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="采样速度" Binding="{Binding SpeedLabel}" Width="105"/>
+                    <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="检测成功率" Binding="{Binding HealthLabel}" Width="120"/>
+                    <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="最近检测" Binding="{Binding LastProbeLabel}" Width="90"/>
                     <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="分辨率" Binding="{Binding VideoSize}" Width="95"/>
                     <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="过期" Binding="{Binding ExpiresLabel}" Width="88"/>
                     <DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="连接" Binding="{Binding TestStatus}" Width="100"/>
@@ -265,8 +273,18 @@
         </Grid>
       </TabItem>
       <!-- Favorites -->
-      <TabItem><TabItem.Header><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="&#xE734;" FontFamily="Segoe MDL2 Assets" FontSize="15" Width="31" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}"/><TextBlock Text="收藏直播间" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}"/></StackPanel></TabItem.Header><Grid Margin="24,20"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><WrapPanel Margin="0,0,0,12"><TextBlock Text="我的收藏" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,15,0"/><Button Content="刷新全部开播状态" Click="RefreshFav_Click"/><Button Content="打开选中直播间" Click="OpenFav_Click"/><Button Content="取消收藏" Click="RemoveFav_Click"/><Button Content="切换选中通知开关" Click="MuteFav_Click"/></WrapPanel>
-        <DataGrid x:Name="FavoriteGrid" Grid.Row="1" MouseDoubleClick="FavoriteGrid_MouseDoubleClick"><DataGrid.Columns><DataGridTemplateColumn Header="头像" Width="64"><DataGridTemplateColumn.CellTemplate><DataTemplate><Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource AccentSoft}" ClipToBounds="True"><Image Source="{Binding FaceUrl}" Width="34" Height="34" Stretch="UniformToFill"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="房间号" Binding="{Binding RoomId}" Width="110"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="主播" Binding="{Binding Name}" Width="150"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="直播标题" Binding="{Binding Title}" Width="*"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="开播状态" Binding="{Binding Status}" Width="105"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="开播时间" Binding="{Binding LiveTime}" Width="135"/><DataGridCheckBoxColumn Header="免打扰" Binding="{Binding Muted}" Width="82"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="检查时间" Binding="{Binding CheckedText}" Width="125"/></DataGrid.Columns></DataGrid>
+      <TabItem><TabItem.Header><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="&#xE734;" FontFamily="Segoe MDL2 Assets" FontSize="15" Width="31" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}"/><TextBlock Text="收藏直播间" VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}"/></StackPanel></TabItem.Header><Grid Margin="24,20"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><WrapPanel Margin="0,0,0,12"><TextBlock Text="我的收藏" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,15,0"/><Button Content="刷新全部开播状态" Click="RefreshFav_Click"/><Button Content="打开选中直播间" Click="OpenFav_Click"/><Button Content="取消收藏" Click="RemoveFav_Click"/><Button Content="切换选中通知开关" Click="MuteFav_Click"/>
+          <TextBlock Text="分组" VerticalAlignment="Center" Margin="8,4"/>
+          <ComboBox x:Name="FavoriteGroupFilter" Width="160" Margin="4" SelectionChanged="FavoriteGroupFilter_Changed"/>
+          <TextBox x:Name="FavoriteSearchBox" Width="160" Margin="4" ToolTip="按主播、房间号或标题搜索" TextChanged="FavoriteSearch_Changed"/>
+          <TextBlock Text="分组名称 / 移动目标" VerticalAlignment="Center" Margin="8,4"/>
+          <TextBox x:Name="FavoriteGroupName" Width="150" Margin="4" ToolTip="输入新分组名称，或已存在的移动目标；留空为未分组"/>
+          <Button Content="新建" Click="AddFavoriteGroup_Click"/>
+          <Button Content="重命名" Click="RenameFavoriteGroup_Click"/>
+          <Button Content="删除分组" Click="DeleteFavoriteGroup_Click"/>
+          <Button Content="移动选中主播" Click="MoveFavorites_Click" ToolTip="Ctrl / Shift 多选；填写目标分组，留空移至未分组"/>
+        </WrapPanel>
+        <DataGrid x:Name="FavoriteGrid" Grid.Row="1" SelectionMode="Extended" SelectionUnit="FullRow" MouseDoubleClick="FavoriteGrid_MouseDoubleClick"><DataGrid.Columns><DataGridTemplateColumn Header="头像" Width="64"><DataGridTemplateColumn.CellTemplate><DataTemplate><Border Width="34" Height="34" CornerRadius="17" Background="{DynamicResource AccentSoft}" ClipToBounds="True"><Image Source="{Binding FaceUrl}" Width="34" Height="34" Stretch="UniformToFill"/></Border></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="房间号" Binding="{Binding RoomId}" Width="110"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="主播" Binding="{Binding Name}" Width="150"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="分组" Binding="{Binding GroupLabel}" Width="120"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="直播标题" Binding="{Binding Title}" Width="*"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="开播状态" Binding="{Binding Status}" Width="105"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="开播时间" Binding="{Binding LiveTime}" Width="135"/><DataGridCheckBoxColumn Header="免打扰" Binding="{Binding Muted}" Width="82"/><DataGridTextColumn ElementStyle="{StaticResource ReadableGridText}" Header="检查时间" Binding="{Binding CheckedText}" Width="125"/></DataGrid.Columns></DataGrid>
         <TextBlock Grid.Row="2" Text="定时检查仅在客户端运行时进行。开播通知使用 Windows 系统托盘；首次检查不会误发开播提醒。" FontSize="12" Foreground="{DynamicResource SubText}" Margin="0,10,0,0"/>
       </Grid></TabItem>
       <!-- Search -->
@@ -426,7 +444,9 @@
             <WrapPanel>
               <Button x:Name="AccountSwitchButton" Content="扫码登录" Click="AccountSwitch_Click" Style="{StaticResource PrimaryButton}" Margin="0,0,10,6"/>
               <Button x:Name="AccountLogoutButton" Content="退出登录" Click="AccountLogout_Click" IsEnabled="False" Margin="0,0,10,6"/>
+              <Button x:Name="AccountValidateButton" Content="验证账号 / 重试头像" Click="AccountValidate_Click" IsEnabled="False" Margin="0,0,10,6"/>
             </WrapPanel>
+            <TextBlock x:Name="SettingsAccountChecked" Text="最近验证：尚未验证" Foreground="{DynamicResource SubText}" Margin="0,4,0,4"/>
             <TextBlock Text="登录凭据使用 Windows 当前用户加密保存在本机，不会写进 settings.json 或日志。绿色版复制到另一台电脑或 Windows 账号时需要重新扫码；B站会话失效也需重新登录。"
                        FontSize="12" Foreground="{DynamicResource SubText}" TextWrapping="Wrap" Margin="0,7,0,0"/>
           </StackPanel>
@@ -448,7 +468,7 @@
           <StackPanel>
             <TextBlock Text="自动检测 GitHub 最新正式版本；不会因普通源码提交或 README 更新而提示。更新永不自动安装。"
                        TextWrapping="Wrap" Foreground="{DynamicResource SubText}" Margin="0,0,0,10"/>
-            <TextBlock x:Name="UpdateCurrentVersionText" Text="当前版本：v4.6.2"
+            <TextBlock x:Name="UpdateCurrentVersionText" Text="当前版本：v4.7.0"
                        FontWeight="SemiBold" FontSize="15" Margin="0,0,0,5"/>
             <TextBlock x:Name="UpdateLatestVersionText" Text="尚未检查 GitHub 版本"
                        Foreground="{DynamicResource SubText}" Margin="0,0,0,10"/>

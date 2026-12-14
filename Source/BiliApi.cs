@@ -51,13 +51,16 @@ public sealed partial class BiliApi
         if (!HasAuthenticatedSession) return null;
         using var doc = await LoadJsonAsync("https://api.bilibili.com/x/web-interface/nav", ct);
         var root = doc.RootElement;
-        if (GetInt(root, "code") != 0)
-            throw new InvalidOperationException("获取账号资料失败（B站接口返回非零状态）。");
+        int code = GetInt(root, "code");
+        if (code == -101) return null; // Bilibili explicitly says not logged in.
+        if (code != 0) throw new InvalidOperationException("获取账号资料失败（B站接口返回非零状态）。");
         var data = Get(root, "data");
-        if (Get(data, "isLogin").ValueKind != JsonValueKind.True) return null;
+        var state = Get(data, "isLogin").ValueKind;
+        if (state == JsonValueKind.False) return null;
+        if (state != JsonValueKind.True) throw new InvalidDataException("账号接口未提供明确登录状态。");
         string id = GetString(data, "mid");
         string name = GetString(data, "uname");
-        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) return null;
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name)) throw new InvalidDataException("账号资料不完整。");
         return new BiliAccount(id, name, GetString(data, "face"));
     }
 

@@ -73,6 +73,7 @@ public partial class MainWindow : Window
         foreach (var f in _settings.Favorites) _favorites.Add(f);
         foreach (var h in _settings.History.OrderByDescending(x => x.Time).Take(300)) _history.Add(h);
         PopulateSettings();
+        InitializeV470(safeMode);
         InitializeDanmakuUi();
         // Internal TextBox ScrollViewer reports manual scrollbar drags and mouse-wheel movement.
         // New log text is followed only while the user is actually at the tail.
@@ -102,11 +103,12 @@ public partial class MainWindow : Window
             if (!safeMode && Environment.GetCommandLineArgs().Contains("--minimized") && _tray?.Visible == true) { Hide(); }
             if (!safeMode && _favorites.Count > 0) _ = MonitorFavoritesAsync(false);
         };
-        AppLog.Write("BiliSnagTide v4.6.2 启动");
+        AppLog.Write("BiliSnagTide v4.7.0 启动");
     }
     private async void BiliLogin_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) { SetStatus("请先结束当前画质扫描，再管理登录状态。"); return; }
+        if (_isBusy || _accountValidationInProgress || _accountDialogOpen) { SetStatus("请先结束当前任务或账号验证，再管理登录状态。"); return; }
+        _accountDialogOpen = true;
         try
         {
             var dialog = new BiliLoginWindow(_current?.RoomId ?? "") { Owner = this };
@@ -121,8 +123,9 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             AppLog.Write("B站扫码登录窗口异常", new Exception(ex.GetType().Name));
-            SetStatus("B站扫码登录窗口启动失败：" + ex.Message);
+            SetStatus("B站扫码登录窗口启动失败：" + ex.GetType().Name);
         }
+        finally { _accountDialogOpen = false; }
     }
 
     private void InitTray()
@@ -151,6 +154,7 @@ public partial class MainWindow : Window
             _tray?.ShowBalloonTip(2000, "BiliSnagTide", "窗口已收起，收藏开播监控仍在运行。托盘右键可退出。", Forms.ToolTipIcon.Info);
             return;
         }
+        _accountStatusTimer.Stop();
         _operation?.Cancel(); _monitorTimer.Stop(); _clipboardTimer.Stop(); _logFollowTimer.Stop();
         StopDanmakuOnExit();
         _supervisor?.Dispose(); _proxy.Dispose(); _tray?.Dispose();
@@ -160,7 +164,7 @@ public partial class MainWindow : Window
     {
         StatusText.Text = text;
         AnimateStatusChange();
-        ConnectionText.Text = DateTime.Now.ToString("HH:mm:ss");
+        ConnectionText.Text = _all.Count > 0 ? $"显示 {_streams.Count} / {_all.Count} 条线路" : DateTime.Now.ToString("HH:mm:ss");
         AppLog.Write(text);
     }
     private void AddHistory(string room, string title, string action, string format = "")
@@ -311,11 +315,12 @@ public partial class MainWindow : Window
         string codec = ((CodecChoice.SelectedItem as ComboBoxItem)?.Tag ?? "all").ToString()!;
         string quality = ((QualityChoice.SelectedItem as ComboBoxItem)?.Tag ?? "all").ToString()!;
         _streams.Clear();
+        foreach (var line in _all) DecorateLine(line);
         foreach (var e in _all.Where(x => (fmt == "all" || x.Format == fmt) && (codec == "all" || x.Codec == codec) && (quality == "all" || x.Quality.ToString() == quality))
                               .OrderBy(x => QualityMatrixTools.QualityOrder(x.Quality, x.QualityName))
-                              .ThenBy(x => x.Quality).ThenBy(x => x.Format).ThenBy(x => x.Codec).ThenBy(x => x.Host))
+                              .ThenBy(x => x.Quality).ThenBy(x => x.Format).ThenBy(x => x.Codec).ThenByDescending(IsPreferred).ThenBy(x => x.Host))
             _streams.Add(e);
-        var selected = _streams.FirstOrDefault(x => x.StableKey == previous?.StableKey) ?? _streams.FirstOrDefault();
+        var selected = _streams.FirstOrDefault(x => previous != null && QualityMatrixTools.StreamIdentity(x) == QualityMatrixTools.StreamIdentity(previous)) ?? _streams.FirstOrDefault();
         StreamGrid.SelectedItem = selected;
         UrlPreview.Text = selected?.Url ?? "没有匹配的直播线路。";
         ConnectionText.Text = $"显示 {_streams.Count} / {_all.Count} 条线路";
@@ -363,23 +368,25 @@ public partial class MainWindow : Window
     private async void Play_Click(object sender, RoutedEventArgs e) => await PlaySelectedAsync();
     private async Task PlaySelectedAsync()
     {
-        var selected = SelectedStream(); if (selected == null || _current == null) { SetStatus("先选择直播间与线路。"); return; }
-        await RunOperationAsync("播放前正在重新提取可用地址…", async ct => {
-            var fresh = (await _api.GetStreamsAsync(_current.RoomId, selected.Quality, ct)).Where(x => x.Quality == selected.Quality).ToList();
-            var candidates = fresh.OrderBy(x => x.StableKey == selected.StableKey ? 0 : x.Format == selected.Format && x.Codec == selected.Codec ? 1 : 2).ToList();
-            if (candidates.Count == 0) throw new InvalidOperationException("刷新后已没有可用直播源。请确认主播仍在开播。");
-            StreamEntry entry = candidates[0];
-            // HTTP probe is not a decoder test. Do not reject all playback merely due
-            // to rate limiting / Range rejection by upstream CDNs.
-            foreach (var candidate in candidates.Take(6)) {
-                var probe = await _probe.CheckAsync(candidate, Math.Min(_settings.ProbeLimitKb, 16), ct);
-                if (probe.Reachable) { entry = candidate; break; }
-            }
-            UpdateRefreshedQuality(entry, fresh);
-            StreamGrid.SelectedItem = _streams.FirstOrDefault(x => x.StableKey == entry.StableKey) ?? _streams.FirstOrDefault();
+        var selected = SelectedStream();
+        if (selected == null || _current == null) { SetStatus("先选择直播间与线路。"); return; }
+        string room = _current.RoomId;
+        string title = _current.Title;
+        await RunOperationAsync("播放前刷新同规格直播地址…", async ct =>
+        {
+            var fresh = await RefreshSpecAsync(room, selected, ct);
+            var candidates = RankOperationLines(room, selected, fresh);
+            bool cached = candidates.Count == 0;
+            if (cached) candidates = CachedSpec(room, selected);
+            var entry = await ChoosePlaybackLineAsync(candidates, ct);
+            if (entry == null) { SetStatus("未获取同画质、格式、编码的有效地址；已保留全部原线路。"); return; }
+            ct.ThrowIfCancellationRequested();
             StartPlayer(entry.Url);
-            AddHistory(_current.RoomId, _current.Title, "PotPlayer 播放", entry.FormatLabel);
-            SetStatus("已将最新 " + entry.FormatLabel + " 源发送到 PotPlayer；若实际黑屏，请换 CDN/编码或尝试本地代理。");
+            if (!cached) UpdateRefreshedQuality(entry, fresh);
+            StreamGrid.SelectedItem = _streams.FirstOrDefault(x => QualityMatrixTools.StreamIdentity(x) == QualityMatrixTools.StreamIdentity(entry)) ?? selected;
+            AddHistory(room, title, "PotPlayer 播放", entry.FormatLabel);
+            SetStatus((cached ? "刷新失败，已发送未到期的缓存地址；" : "已发送最新同规格地址；") +
+                (entry.HttpReachable ? "HTTP 连通性已验证，解码结果以播放器为准。" : "HTTP 探测未通过，仍尝试播放，请观察播放器。"));
         });
     }
     private async void SmartPlay_Click(object sender, RoutedEventArgs e)
@@ -387,25 +394,30 @@ public partial class MainWindow : Window
         var selected = SelectedStream();
         if (_current == null || selected == null) { SetStatus("请先获取直播源并选择线路。"); return; }
         string roomId = _current.RoomId;
+        string title = _current.Title;
         await RunOperationAsync("启动受监控的 PotPlayer 播放…", async ct =>
         {
             var player = FindPlayer();
-            if (player == null) throw new InvalidOperationException("请先在“设置与代理”选择 PotPlayerMini64.exe 路径，再使用智能播放。");
-            var fresh = (await _api.GetStreamsAsync(roomId, selected.Quality, ct)).Where(x => x.Quality == selected.Quality).ToList();
-            var first = fresh.FirstOrDefault(x => x.StableKey == selected.StableKey)
-                ?? fresh.FirstOrDefault(x => x.Format == selected.Format && x.Codec == selected.Codec)
-                ?? fresh.FirstOrDefault() ?? throw new InvalidOperationException("直播间未返回可用线路。");
-            _supervisor?.Dispose();
-            var supervisor = new PlaybackSupervisor(player, async token => (await _api.GetStreamsAsync(roomId, selected.Quality, token)).Where(x => x.Quality == selected.Quality).ToList());
+            if (player == null) throw new InvalidOperationException("请先在设置中指定 PotPlayer 路径。");
+            var fresh = await RefreshSpecAsync(roomId, selected, ct);
+            var candidates = RankOperationLines(roomId, selected, fresh);
+            bool cached = candidates.Count == 0;
+            if (cached) candidates = CachedSpec(roomId, selected);
+            var first = await ChoosePlaybackLineAsync(candidates, ct);
+            if (first == null) { SetStatus("没有同规格可用线路；原列表未删除。"); return; }
+            ct.ThrowIfCancellationRequested();
+            var supervisor = new PlaybackSupervisor(player, token => RefreshSpecAsync(roomId, selected, token));
             supervisor.Status += msg => Dispatcher.BeginInvoke(new Action(() =>
             {
-                MonitorStatusText.Text = msg;
-                SetStatus(msg);
+                MonitorStatusText.Text = msg; SetStatus(msg);
             }));
-            supervisor.Start(first);
+            try { supervisor.Start(first); }
+            catch { supervisor.Dispose(); throw; }
+            _supervisor?.Dispose();
             _supervisor = supervisor;
-            AddHistory(roomId, _current.Title, "智能播放与监测", first.FormatLabel);
-            SetStatus("已启动独立 PotPlayer 窗口；监控依据非官方视频解码接口，播放器版本不同可能不支持。");
+            if (!cached) UpdateRefreshedQuality(first, fresh);
+            AddHistory(roomId, title, "智能播放与监测", first.FormatLabel);
+            SetStatus((cached ? "使用未到期的缓存地址启动；" : "已启动独立 PotPlayer 窗口；") + "恢复仅使用同画质、格式和编码。解码监控取决于播放器版本。");
         });
     }
     private void StopSmart_Click(object sender, RoutedEventArgs e)
@@ -430,9 +442,6 @@ public partial class MainWindow : Window
     }
     private void StartPlayer(string url)
     {
-        // A new direct/regular launch supersedes any earlier recovery monitor.
-        _supervisor?.Dispose(); _supervisor = null;
-        MonitorStatusText.Text = "未监测（普通播放）";
         string? path = FindPlayer();
         if (path == null)
         {
@@ -447,7 +456,9 @@ public partial class MainWindow : Window
         // PotPlayer supports these network request switches (also documented in CmdLine64.txt).
         start.ArgumentList.Add("/referer=https://live.bilibili.com/");
         start.ArgumentList.Add("/user_agent=Mozilla/5.0");
-        Process.Start(start);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 PotPlayer。");
+        _supervisor?.Dispose(); _supervisor = null;
+        MonitorStatusText.Text = "未监测（普通播放）";
     }
     private void BrowseFfprobe_Click(object sender, RoutedEventArgs e)
     {
@@ -489,37 +500,32 @@ public partial class MainWindow : Window
     }
     private async void Copy_Click(object sender, RoutedEventArgs e)
     {
-        var original = SelectedStream();
-        if (original == null || _current == null) { SetStatus("请先选择一条直播线路。"); return; }
-        await RunOperationAsync("正在刷新原始地址并复制…", async ct => {
-            StreamEntry entry = original;
-            List<StreamEntry>? freshEntries = null;
-            try
-            {
-                var fresh = (await _api.GetStreamsAsync(_current.RoomId, original.Quality, ct))
-                    .Where(x => x.Quality == original.Quality).ToList();
-                entry = fresh.FirstOrDefault(x => x.StableKey == original.StableKey)
-                    ?? fresh.FirstOrDefault(x => x.Format == original.Format && x.Codec == original.Codec)
-                    ?? fresh.FirstOrDefault() ?? throw new InvalidOperationException("没有返回可用线路");
-                freshEntries = fresh;
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex) { AppLog.Write("复制前刷新失败，保留已有URL及所有线路", ex); }
-
+        var selected = SelectedStream();
+        if (selected == null || _current == null) { SetStatus("请先选择一条直播线路。"); return; }
+        string room = _current.RoomId;
+        await RunOperationAsync("正在刷新同规格地址并复制…", async ct =>
+        {
+            var fresh = await RefreshSpecAsync(room, selected, ct);
+            var entry = RankOperationLines(room, selected, fresh).FirstOrDefault();
+            bool cached = entry == null;
+            entry ??= CachedSpec(room, selected).FirstOrDefault();
+            if (entry == null) { SetStatus("没有刷新成功且未到期的同规格地址；已保留全部线路，可手动保存原地址。"); return; }
+            ct.ThrowIfCancellationRequested();
             bool ok = await WriteClipboardAsync(entry.Url);
-            if (ok && freshEntries != null)
+            if (ok)
             {
-                UpdateRefreshedQuality(entry, freshEntries);
-                StreamGrid.SelectedItem = _streams.FirstOrDefault(x => x.StableKey == entry.StableKey)
-                    ?? _streams.FirstOrDefault();
+                if (!cached) UpdateRefreshedQuality(entry, fresh);
+                StreamGrid.SelectedItem = _streams.FirstOrDefault(x => QualityMatrixTools.StreamIdentity(x) == QualityMatrixTools.StreamIdentity(entry)) ?? selected;
+                SetStatus(cached ? "已复制未到期的缓存地址；刷新失败，请尽快使用。" :
+                    (entry.Host == selected.Host ? "已复制刷新后的直播 URL。" : "原 CDN 未返回，已复制同规格备用 CDN 地址。"));
             }
-            SetStatus(ok ? freshEntries != null
-                    ? "已复制刷新后的直播 URL；其他线路保持不变。"
-                    : "已复制缓存 URL；刷新失败，地址可能过期。"
-                : "剪贴板暂时不可用，直播线路没有被删除。可使用「保存 TXT」或重试。");
+            else
+            {
+                SetStatus("剪贴板暂不可用，原线路列表保持不变。");
+                if (!ct.IsCancellationRequested) ShowManualUrl(entry.Url);
+            }
         });
     }
-
     private void SaveTxt_Click(object sender, RoutedEventArgs e)
     {
         var selected = SelectedStream(); if (selected == null) return;
@@ -545,8 +551,7 @@ public partial class MainWindow : Window
     private async Task TestEntryAsync(StreamEntry entry, CancellationToken ct)
     {
         var result = await _probe.CheckAsync(entry, _settings.ProbeLimitKb, ct);
-        entry.HttpReachable = result.Reachable; entry.HttpStatus = result.HttpCode;
-        entry.LatencyMs = result.LatencyMs; entry.SampleKbps = result.SampleKbps; entry.TestStatus = result.Status;
+        RecordLineProbe(entry, result);
         System.Windows.Data.CollectionViewSource.GetDefaultView(StreamGrid.ItemsSource)?.Refresh();
     }
     private async void ProbeAll_Click(object sender, RoutedEventArgs e)
@@ -560,7 +565,7 @@ public partial class MainWindow : Window
                 try {
                     var result = await _probe.CheckAsync(entry, _settings.ProbeLimitKb, ct);
                     await Dispatcher.InvokeAsync(() => {
-                        entry.HttpReachable = result.Reachable; entry.HttpStatus = result.HttpCode; entry.LatencyMs = result.LatencyMs; entry.SampleKbps = result.SampleKbps; entry.TestStatus = result.Status;
+                        RecordLineProbe(entry, result);
                         System.Windows.Data.CollectionViewSource.GetDefaultView(StreamGrid.ItemsSource)?.Refresh();
                                     SetStatus($"已检测 {Interlocked.Increment(ref finished)} / {total} 条（HTTP 可达 ≠ 解码播放成功）");
                     });
@@ -576,7 +581,7 @@ public partial class MainWindow : Window
     }
     private void ChooseBest_Click(object sender, RoutedEventArgs e)
     {
-        var chosen = _streams.Where(x => x.HttpReachable).OrderBy(x => x.LatencyMs ?? double.MaxValue).ThenByDescending(x => x.SampleKbps ?? 0).FirstOrDefault();
+        var chosen = SelectedStream() is StreamEntry selected ? RecommendLine(selected, _streams) : null;
         if (chosen == null) { SetStatus("尚无 HTTP 可达的测试结果。先点击“全部限量检测”。"); return; }
         Pages.SelectedItem = MainTab; StreamGrid.SelectedItem = chosen; StreamGrid.ScrollIntoView(chosen);
         SetStatus("已按连通性和首字节延迟选中线路；实际稳定性仍以播放为准。");
@@ -587,7 +592,7 @@ public partial class MainWindow : Window
         var item = _favorites.FirstOrDefault(x => x.RoomId == _current.RoomId);
         if (item != null) { _favorites.Remove(item); SetStatus("已取消收藏：" + _current.RoomId); }
         else { _favorites.Add(new Favorite { RoomId = _current.RoomId, Name = _current.Uname, Title = _current.Title, FaceUrl = _current.FaceUrl, LiveTime = _current.LiveTime, LastStatus = _current.LiveStatus, LastChecked = DateTime.Now, Status = _current.StatusLabel }); SetStatus("已收藏：" + _current.Display); }
-        FavoriteGrid.Items.Refresh(); SaveData();
+        RefreshFavoriteGroups(); SaveData();
     }
     private async Task MonitorFavoritesAsync(bool forced)
     {
@@ -640,7 +645,7 @@ public partial class MainWindow : Window
     }
     private void RemoveFav_Click(object sender, RoutedEventArgs e)
     {
-        if (FavoriteGrid.SelectedItem is Favorite f) { _favorites.Remove(f); SaveData(); SetStatus("收藏已移除。"); }
+        if (FavoriteGrid.SelectedItem is Favorite f) { _favorites.Remove(f); RefreshFavoriteGroups(); SaveData(); SetStatus("收藏已移除。"); }
     }
     private void MuteFav_Click(object sender, RoutedEventArgs e)
     {
